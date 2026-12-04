@@ -72,6 +72,13 @@ Search roles (2027 new-grad SWE example):
 python src/roles.py --level new-grad --track swe --grad 2027 --limit 60 --out shortlist.json
 ```
 
+A second, keyless source is the public Jobright category pages (no login,
+no cookies; reads the server-rendered listings, throttled, newest first):
+
+```bash
+python src/jobright_public.py --days 14 --pages 8 --out jobright_public.json
+```
+
 Fill an application form: the agent dumps the page's form fields to JSON, then
 
 ```bash
@@ -119,6 +126,7 @@ CLAUDE.md                     agent rules: karpathy guidelines + workflow tactic
 .mcp.json                     Job Alerts MCP server for Claude Code
 answers/profile.template.json copy to answers/profile.json (gitignored)
 src/roles.py                  search the Herakraft Job Alerts API
+src/jobright_public.py        scrape public Jobright category pages (no login)
 src/mapping.py                form-label -> answer-key mapping, pure code
 src/guard.py                  stop-before-submit enforcement
 src/fill.py                   fill plan + OpenAI fallback + second-pass verify
