@@ -229,6 +229,7 @@ src/interv/auth.py            bearer + signed expiring link tokens
 docker/view.Dockerfile        worker image: headful Chrome + noVNC + X stack
 docker-compose.interv.yml     deployable stack (worker, service, ntfy)
 docs/INTERVENTION.md          deployment, phone setup, security, troubleshooting
+docs/HERMES.md                skill text so the Hermes agent can run postings itself
 scripts/view.sh               quick local run with an ad-hoc tunnel (dev only)
 scripts/notify-test.sh        one-shot check that the Hermes channel delivers
 ```
