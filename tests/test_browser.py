@@ -184,6 +184,145 @@ class TestStaticBehaviour(unittest.TestCase):
                 self.assertIn("refused", r.stderr)
 
 
+class FakePage:
+    """Just enough page for the captcha ladder's non-click decisions."""
+
+    def __init__(self, inline: dict[str, bool], tokens: set[str] | None = None):
+        self.inline, self.tokens, self.frames, self.clicks = inline, tokens or set(), [], []
+
+    def evaluate(self, js, arg=None):
+        if arg and isinstance(arg[0], list):
+            return {kind: bool(self.inline.get(kind)) for kind, _ in arg}
+        return any(t in self.tokens for t in (arg or []))
+
+    def wait_for_timeout(self, _ms):
+        return None
+
+    def screenshot(self, **_kw):
+        return None
+
+
+class TestCaptchaLadder(unittest.TestCase):
+    def test_every_widget_has_selectors_and_tokens(self):
+        import captcha
+        for kind, spec in captcha.WIDGETS.items():
+            with self.subTest(kind=kind):
+                for key in ("frames", "inline", "tokens", "label"):
+                    self.assertTrue(spec[key], (kind, key))
+                self.assertIn(kind, captcha.solved.__globals__["WIDGETS"])
+
+    def test_detect_is_empty_on_a_plain_form(self):
+        import captcha
+        self.assertEqual(captcha.detect(FakePage({})), [])
+        self.assertTrue(captcha.solved(FakePage({})))
+
+    def test_solved_needs_a_token_per_widget(self):
+        import captcha
+        page = FakePage({"recaptcha": True})
+        self.assertFalse(captcha.solved(page))
+        page.tokens.add("textarea#g-recaptcha-response")  # one selector from WIDGETS is enough
+        self.assertTrue(captcha.solved(page))
+
+    def test_mode_off_returns_without_clicking(self):
+        import captcha
+        page = FakePage({"hcaptcha": True})
+        report = captcha.resolve(page, mode="off")
+        self.assertEqual(report["kinds"], ["hcaptcha"])
+        self.assertFalse(report["solved"])
+        self.assertNotIn("steps", report)
+
+    def test_view_url_reads_the_container_environment(self):
+        import captcha
+        os.environ.pop("VIEW_URL", None)
+        os.environ["VIEW_PORT"] = "6080"
+        try:
+            self.assertEqual(captcha.view_url(),
+                             "http://localhost:6080/vnc.html?autoconnect=1&resize=scale")
+            os.environ["VIEW_URL"] = "https://abc.trycloudflare.com"
+            self.assertTrue(captcha.view_url().startswith("https://abc.trycloudflare.com/vnc.html"))
+        finally:
+            os.environ.pop("VIEW_URL", None)
+            os.environ.pop("VIEW_PORT", None)
+        self.assertIsNone(captcha.view_url())
+
+    def test_browser_defaults_stay_local_only(self):
+        import browser
+        opts = browser.Options()
+        self.assertFalse(opts.remote)
+        self.assertEqual(opts.handoff, "auto")
+        self.assertFalse(opts.headful)
+        # options_from() carries the CLI switches through
+        args = type("A", (), {"remote": True, "headful": True, "handoff": "human",
+                              "captcha_timeout": 5.0, "handoff_timeout": 9.0})()
+        opts = browser.options_from(args)
+        self.assertTrue(opts.remote and opts.headful)
+        self.assertEqual((opts.handoff, opts.captcha_timeout, opts.handoff_timeout), ("human", 5.0, 9.0))
+
+    def test_vision_points_are_parsed_and_clamped(self):
+        import vision
+        self.assertEqual(vision.parse_points('{"cells": [[0.1, 0.2], [1.4, 0.3]]}'), [(0.1, 0.2)])
+        self.assertEqual(vision.parse_points('[0.5, 0.5]'), [])  # a single flat pair
+        self.assertEqual(vision.parse_points('[]'), [])
+        self.assertEqual(vision.parse_points('garbage'), [])
+        self.assertEqual(vision.parse_points('{"cells": [["a", "b"], [0, 1]]}'), [(0.0, 1.0)])
+
+    def test_vision_provider_prefers_a_keyless_local_server(self):
+        import vision
+        keys = ("VISION_BASE_URL", "VISION_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
+        saved = {k: os.environ.pop(k, None) for k in keys}
+        try:
+            self.assertIsNone(vision.provider())  # nothing configured, rung skipped
+            self.assertFalse(vision.available())
+            os.environ["VISION_BASE_URL"] = "http://localhost:11434/v1"
+            self.assertEqual(vision.provider(), ("local", ""))  # free, no key
+            self.assertTrue(vision.available())
+            os.environ["GEMINI_API_KEY"] = "k"
+            self.assertEqual(vision.provider(), ("local", ""))  # local still wins
+            del os.environ["VISION_BASE_URL"]
+            self.assertEqual(vision.provider(), ("gemini", "k"))
+            os.environ["GOOGLE_API_KEY"] = "g"  # only when GEMINI_API_KEY is absent
+            del os.environ["GEMINI_API_KEY"]
+            self.assertEqual(vision.provider(), ("gemini", "g"))
+        finally:
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+
+    def test_vision_local_calls_the_openai_compatible_path_without_auth(self):
+        import vision
+        seen = {}
+
+        def fake_post(url, body, key):
+            seen.update(url=url, model=body["model"], key=key, auth="Authorization" in (
+                {"Authorization": "x"} if key else {}))
+            return {"choices": [{"message": {"content": '{"cells": [[0.5, 0.5]]}'}}]}
+
+        saved = {k: os.environ.get(k) for k in ("VISION_BASE_URL", "VISION_MODEL")}
+        os.environ["VISION_BASE_URL"] = "http://ollama:11434/v1"
+        os.environ.pop("VISION_MODEL", None)
+        real = vision._post
+        vision._post = fake_post
+        try:
+            self.assertEqual(vision.ask(b"png", "select all cats"), [(0.5, 0.5)])
+            self.assertEqual(seen["url"], "http://ollama:11434/v1/chat/completions")
+            self.assertEqual(seen["model"], vision.DEFAULT_LOCAL)
+            self.assertEqual(seen["key"], "")
+            self.assertFalse(seen["auth"])  # no bearer header for a local server
+        finally:
+            vision._post = real
+            for k, v in saved.items():
+                os.environ.pop(k, None)
+                if v is not None:
+                    os.environ[k] = v
+
+    def test_run_help_works_without_playwright(self):
+        r = subprocess.run([sys.executable, str(SRC / "run.py"), "--help"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--handoff", r.stdout)
+
+
 def _chromium_available() -> bool:
     if not HAVE_PLAYWRIGHT:
         return False
@@ -272,6 +411,30 @@ class TestBrowserE2E(unittest.TestCase):
         self.assertEqual(review["errors"], [])  # both fills were applied; only the second pass saw the loss
         self.assertEqual(len(review["fills_applied"]), 2)
         self.assertTrue(review["stop_before_submit"])
+
+    def test_fields_inside_a_form_iframe_are_found_and_filled(self):
+        """Workday-style embedded forms: extraction recurses, fill targets the frame."""
+        url = (FIXTURES / "framed.html").as_uri()
+        plan_path = os.path.join(self.tmp.name, "framed-plan.json")
+        review_path = os.path.join(self.tmp.name, "framed-review.json")
+        r = self.run_browser("extract", url, "--out", plan_path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(plan_path) as f:
+            fields = json.load(f)
+        self.assertEqual([f["id"] for f in fields], ["email", "city"])
+        self.assertTrue(all("frame" in f for f in fields))  # came from the child frame
+
+        plan = {"stop_before_submit": True, "fills": [
+            {"field_id": "email", "label": "Email", "value": FAKE_PROFILE["email"]},
+            {"field_id": "city", "label": "City", "value": FAKE_PROFILE["location_city"]}]}
+        with open(plan_path, "w") as f:
+            json.dump(plan, f)
+        r = self.run_browser("fill", url, "--plan", plan_path, "--out", review_path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(review_path) as f:
+            review = json.load(f)
+        self.assertEqual((review["errors"], review["mismatches"]), ([], []))
+        self.assertEqual(len(review["fills_applied"]), 2)
 
     def test_non_local_subrequests_are_aborted(self):
         """external.html pulls an image from TEST-NET-3; open_page's route must abort it."""

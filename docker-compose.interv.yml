@@ -1,0 +1,178 @@
+# Intervention stack: private networking, push, queue/dashboard, worker.
+#
+#   cp .env.interv.example .env            # fill INTERV_TOKEN, NTFY_*, TS_AUTHKEY
+#   docker compose -f docker-compose.interv.yml up -d --build
+#
+# Reach it from the phone over Tailscale only; nothing is published to the
+# internet. See docs/INTERVENTION.md before the first run.
+name: apply-agent
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  # optional fallback channel; Hermes is the primary one
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    profiles: ["ntfy"]
+    command: serve
+    restart: unless-stopped
+    environment:
+      NTFY_BASE_URL: http://ntfy:80
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      # iOS only receives pushes through the ntfy.sh relay (see docs).
+      NTFY_UPSTREAM_BASE_URL: ${NTFY_UPSTREAM_BASE_URL:-https://ntfy.sh}
+      NTFY_UPSTREAM_ACCESS_TOKEN: ${NTFY_TOKEN:-}
+      NTFY_BEHIND_PROXY: "true"
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/v1/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+  # Free grid-CAPTCHA vision, on the host that is always on. CPU only; the
+  # worker talks to it over the compose network, so no laptop is involved.
+  vision:
+    image: ollama/ollama:0.40.22
+    profiles: ["vision"]
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 10m
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 5
+    logging: *logging
+
+  # one-shot: makes sure the model exists in the volume before the worker needs it
+  vision-model:
+    image: ollama/ollama:0.40.22
+    profiles: ["vision"]
+    depends_on:
+      vision:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://vision:11434
+      VISION_MODEL: ${VISION_MODEL:-qwen2.5vl:3b}
+    entrypoint: ["/bin/sh", "-c", "ollama pull \"$$VISION_MODEL\""]
+    restart: "no"
+    logging: *logging
+
+  # Unstuck relay: pairs an agent with a phone, forwards end-to-end-encrypted
+  # bytes, keeps nothing. Locked to loopback; Caddy terminates TLS in front.
+  relay:
+    image: ghcr.io/velmlabs/unstuck-relay:0.4.0
+    restart: unless-stopped
+    environment:
+      UNSTUCK_AGENT_KEYS: ${UNSTUCK_AGENT_KEY:?set UNSTUCK_AGENT_KEY in .env}
+      UNSTUCK_TRUST_PROXY: "1"
+      UNSTUCK_HSTS: "1"
+    ports:
+      - "127.0.0.1:8787:8787"
+    logging: *logging
+
+  caddy:
+    image: caddy:2.10.0
+    restart: unless-stopped
+    depends_on: [relay, interv]
+    environment:
+      DASH_HOST: ${DASH_HOST:?set DASH_HOST in .env}
+      RELAY_HOST: ${RELAY_HOST:?set RELAY_HOST in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    logging: *logging
+
+  interv:
+    build:
+      context: .
+      dockerfile: docker/interv.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      ntfy:
+        condition: service_healthy
+        required: false   # only present with --profile ntfy
+    environment:
+      INTERV_TOKEN: ${INTERV_TOKEN:?set INTERV_TOKEN in .env}
+      INTERV_PUBLIC_URL: ${INTERV_PUBLIC_URL:-}
+      INTERV_SESSION_TTL: ${INTERV_SESSION_TTL:-1800}
+      INTERV_INTERVENTION_TTL: ${INTERV_INTERVENTION_TTL:-1800}
+      INTERV_REMIND_SECONDS: ${INTERV_REMIND_SECONDS:-600}
+      INTERV_DB: /data/interv.db
+      # notifications: Hermes on your own channel, ntfy only if configured
+      HERMES_TARGET: ${HERMES_TARGET:-}
+      HERMES_SSH: ${HERMES_SSH:-}
+      HERMES_CMD: ${HERMES_CMD:-}
+      HERMES_BIN: ${HERMES_BIN:-}
+      NTFY_URL: ${NTFY_URL:-http://ntfy:80}
+      NTFY_TOPIC: ${NTFY_TOPIC:-apply-intervention}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      NTFY_MAX_PER_MINUTE: ${NTFY_MAX_PER_MINUTE:-20}
+      HERMES_SSH_KEY_FILE: /keys/hermes-key
+    ports:
+      # tailnet reachable; not in the public internet (see docs)
+      - "${INTERV_BIND:-0.0.0.0}:8080:8080"
+    extra_hosts:
+      # the host runs the Hermes channel; 127.0.0.1 inside the container is not it
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - interv-data:/data
+      # key for `ssh $HERMES_SSH hermes send ...` (default identity, read-only)
+      - ${HERMES_SSH_KEY:-$HOME/.ssh/apply-agent-hermes}:/keys/hermes-key:ro
+    logging: *logging
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/view.Dockerfile
+    profiles: ["worker"]
+    restart: unless-stopped
+    # idle; the agent execs `python src/run.py ...` into this container
+    command: ["-c", "import time; time.sleep(10**9)"]
+    depends_on:
+      interv:
+        condition: service_healthy
+    environment:
+      INTERV_URL: http://interv:8080
+      INTERV_TOKEN: ${INTERV_TOKEN}
+      # the worker container has no unprivileged user namespaces
+      APPLY_AGENT_NO_SANDBOX: "1"
+      APPLY_PROFILE_SOURCE: /app/answers/profile.source.json
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      INTERV_DISPLAYS: ${INTERV_DISPLAYS:-90-119}
+      INTERV_PORTS: ${INTERV_PORTS:-6100-6129}
+      # grid CAPTCHA vision: the compose ollama, or any other server you point at
+      VISION_BASE_URL: ${VISION_BASE_URL:-http://vision:11434/v1}
+      VISION_MODEL: ${VISION_MODEL:-qwen2.5vl:3b}
+      UNSTUCK_RELAY_URL: ${UNSTUCK_RELAY_URL:-}
+      UNSTUCK_AGENT_KEY: ${UNSTUCK_AGENT_KEY:-}
+    ports:
+      # one websockify port per live session, phone -> container
+      - "6100-6129:6100-6129"
+    volumes:
+      # whole dir: profile.json is generated per run, resumes live beside it
+      - ./answers:/app/answers:ro
+      - ./out:/app/out
+      - chrome-profile:/app/.chrome
+    shm_size: 1gb
+    logging: *logging
+
+volumes:
+  caddy-data:
+  ollama-models:
+  interv-data:
+  ntfy-cache:
+  chrome-profile:

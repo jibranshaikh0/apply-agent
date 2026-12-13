@@ -118,11 +118,31 @@ them on every run.
    search, dedup, grad-window and visa filtering are done by `src/roles.py`
    and plain Python. Don't ask the model to calculate or compare lists.
 
+6. **CAPTCHAs go through the ladder, in order.** `src/captcha.py` waits for a
+   self-pass, then clicks the checkbox, then solves the grid with the vision
+   model, then the audio clip, then hands off to the human. Do not skip to the
+   human while a cheaper rung is untried, and do not retry a widget more than
+   `vision.MAX_ROUNDS` times - hand it over instead. When the run is remote,
+   use the intervention stack (`docker-compose.interv.yml`, see
+   docs/INTERVENTION.md) so the human rung is reachable from a phone; the token
+   must be present again after filling before the second pass counts.
+
+7. **Human intervention is asynchronous and last-resort.** Never make a run wait
+   on a person before trying every cheaper rung, and never let one blocked
+   application stop the others: every session owns its own display, port and
+   queue record. Resume on page evidence, not on a button, and never act on the
+   browser while the intervention is claimed.
+
 ## Workflow
 
 1. Search roles: `python src/roles.py --level new-grad --track swe --grad 2027`
    (or use the Job Alerts MCP server in `.mcp.json` - same catalog).
 2. Shortlist with the human: they pick which roles to apply to.
-3. For each application form: dump fields -> `src/fill.py` builds the fill
-   plan -> fill via the browser -> `verify_filled()` second pass -> STOP.
-4. Present the filled form to the human. They review and click submit.
+3. For each role, one command: `python src/run.py <url> --out out/<name>
+   --profile-dir ~/.apply-agent/chrome --headful` (`--cdp` to drive the human's
+   own browser, `scripts/view.sh` when it must be solved from elsewhere). It
+   opens, clears human checks, fills, runs the second pass itself, and writes
+   `review.json`, `page.png` and the coverage report. STOP.
+4. Present the filled form and the artefacts to the human with `submit_ready`
+   unclicked: their job is to review and press submit, and to clear any check
+   the ladder could not.

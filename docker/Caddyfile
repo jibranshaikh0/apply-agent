@@ -1,0 +1,12 @@
+# TLS for the two public-ish endpoints: the phone viewer relay and the
+# dashboard. Certificates come from Let's Encrypt automatically; nothing else
+# in the stack is exposed.
+{$RELAY_HOST} {
+	encode zstd gzip
+	reverse_proxy relay:8787
+}
+
+{$DASH_HOST} {
+	encode zstd gzip
+	reverse_proxy interv:8080
+}

@@ -86,3 +86,61 @@ jobs:
           "
           done
           '
+
+  view-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the viewable image (headful Chrome + noVNC)
+        run: docker build -f docker/view.Dockerfile -t apply-agent-view .
+
+      - name: Remote screen comes up and the app can start
+        run: |
+          docker run -d --name view -p 6080:6080 apply-agent-view src/browser.py --help
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:6080/vnc.html >/tmp/novnc.html 2>/dev/null && break
+            sleep 0.5
+          done
+          grep -qi novnc /tmp/novnc.html
+          docker logs view 2>&1 | tee /tmp/view.log
+          grep -q "view: http://localhost:6080" /tmp/view.log
+          docker rm -f view
+
+      - name: Fill pipeline does not need a display or a key
+        run: docker run --rm apply-agent-view src/run.py --help
+
+  intervention-service:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install service deps
+        run: pip install -r requirements-interv.txt
+
+      - name: Service tests (queue, auth, dedupe, expiry, resume)
+        run: python -m unittest discover -v -s tests -p test_interv.py
+
+      - name: Compose file validates and pins images
+        run: |
+          cp .env.interv.example .env
+          sed -i 's/^INTERV_TOKEN=$/INTERV_TOKEN=ci-token/' .env
+          docker compose -f docker-compose.interv.yml --profile worker config > cfg.yml
+          grep -q "binwiederhier/ntfy:v2.11.0" cfg.yml
+          grep -q "6100-6129" cfg.yml
+          ! grep -q "latest" cfg.yml
+
+      - name: Build the service image and hit its healthcheck
+        run: |
+          docker build -f docker/interv.Dockerfile -t apply-agent-interv .
+          docker run -d --name interv -p 8080:8080 -e INTERV_TOKEN=ci-token apply-agent-interv
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          docker rm -f interv

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111">
+<title>Apply agent</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1113; --card:#181b1f; --line:#2a2f36; --dim:#9aa4b2;
+          --ok:#2c6b39; --warn:#7a5a12; --bad:#6b2424; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:#e8ecf1; font:15px/1.45 system-ui, -apple-system, sans-serif; }
+  header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:.6rem;
+           padding:.8rem 1rem; background:#0f1113ee; border-bottom:1px solid var(--line);
+           backdrop-filter: blur(6px); }
+  header h1 { font-size:1rem; margin:0; flex:1; font-weight:600; }
+  header .dot { width:.55rem; height:.55rem; border-radius:50%; background:#444; }
+  header .dot.up { background:#3ea05a; } header .dot.down { background:#c45353; }
+  main { padding:.8rem; display:grid; gap:.7rem; max-width:52rem; margin:0 auto; }
+  section h2 { font-size:.78rem; text-transform:uppercase; letter-spacing:.08em; color:var(--dim);
+               margin:1rem .2rem .4rem; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:.8rem; }
+  .card.await { border-color:#8a6a1a; box-shadow:0 0 0 1px #8a6a1a inset; }
+  .card h3 { margin:0 0 .15rem; font-size:.98rem; font-weight:600; }
+  .card .meta { color:var(--dim); font-size:.82rem; }
+  .badge { display:inline-block; font-size:.72rem; padding:.1rem .45rem; border-radius:999px;
+           border:1px solid var(--line); color:var(--dim); margin-right:.35rem; }
+  .badge.warn { background:var(--warn); color:#ffe9b0; border-color:transparent; }
+  .badge.bad { background:var(--bad); color:#ffd7d7; border-color:transparent; }
+  .badge.ok { background:var(--ok); color:#d8ffdf; border-color:transparent; }
+  .row { display:flex; flex-wrap:wrap; gap:.4rem; margin-top:.6rem; }
+  .row a, .row button { flex:1 1 7rem; text-align:center; padding:.6rem; border-radius:9px;
+    border:1px solid var(--line); background:#20252b; color:#e8ecf1; font:inherit; font-size:.85rem;
+    text-decoration:none; }
+  .row .primary { background:#1d4ed8; border-color:#1d4ed8; }
+  .row .ghost { background:transparent; color:var(--dim); }
+  .empty { color:var(--dim); font-size:.85rem; padding:.4rem .2rem; }
+  footer { color:#5b636d; font-size:.75rem; text-align:center; padding:1.5rem 1rem 3rem; }
+  ul.hl { margin:.5rem 0 0; padding-left:1.1rem; font-size:.85rem; color:#cbd3dd; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>Apply agent</h1>
+  <span class="meta" id="count"></span>
+</header>
+<main>
+  <section><h2>Needs you</h2><div id="awaiting"></div></section>
+  <section><h2>Awaiting review</h2><div id="review"></div></section>
+  <section><h2>Running</h2><div id="running"></div></section>
+  <section><h2>Finished</h2><div id="finished"></div></section>
+</main>
+<footer>Intervention links expire · phone access is tailnet-only</footer>
+<script>
+const esc = s => (s ?? '').toString().replace(/[<>&"]/g, c =>
+  ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+const mins = ts => ts ? Math.max(0, Math.round((Date.now()/1000 - ts) / 60)) + 'm' : '';
+const KMAP = { captcha:'CAPTCHA', 'human verification':'CAPTCHA', login:'Sign-in',
+               consent:'Consent', other:'Needs a look' };
+
+function card(a) {
+  const it = a.intervention || a.last_intervention;
+  const live = a.session && a.session.status === 'live';
+  const age = a.intervention ? mins(a.intervention.created_at) : '';
+  const el = document.createElement('div');
+  el.className = 'card' + (a.intervention ? ' await' : '');
+  const target = (it && it.external_url) || (it && live ? `/s/${a.session.id}?t=${encodeURIComponent(window.LINK || '')}` : null);
+  const open = target ? `<a class="primary" href="${esc(target)}">Open live browser</a>` : '';
+  const done = a.intervention
+    ? `<button onclick="act('interventions/${a.intervention.id}/resolve')">Mark resolved</button>`
+    : '';
+  const retry = (a.status === 'awaiting' || a.status === 'failed') && !live
+    ? `<button onclick="act('apps/${a.id}/skip')">Skip</button>` : '';
+  el.innerHTML = `
+    <h3>${esc(a.company || 'Unknown company')} — ${esc(a.job_title || 'role')}</h3>
+    <div class="meta">${esc(a.portal || '')} ${a.url ? '· ' + esc(new URL(a.url).hostname) : ''}</div>
+    <div class="row" style="margin-top:.45rem">
+      ${a.status === 'awaiting' ? '<span class="badge warn">needs you</span>' : ''}
+      ${a.status === 'review' ? '<span class="badge ok">ready to review</span>' : ''}
+      ${a.status === 'failed' ? '<span class="badge bad">failed</span>' : ''}
+      ${a.intervention ? `<span class="badge warn">${esc(KMAP[a.intervention.reason] || a.intervention.reason)}</span>` : ''}
+      ${a.intervention ? `<span class="badge">${esc(age)} waiting</span>` : ''}
+      ${a.session ? `<span class="badge ${live ? 'ok' : 'bad'}">session ${live ? 'live' : a.session.status}</span>` : ''}
+    </div>
+    ${a.intervention ? `<ul class="hl"><li>${esc(a.note || a.intervention.reason)}</li></ul>` : ''}
+    ${a.note && !a.intervention ? `<div class="meta">${esc(a.note)}</div>` : ''}
+    <div class="row">${open}${done}${retry}</div>`;
+  return el;
+}
+
+async function act(path) {
+  await fetch('/api/' + path, { method: 'POST' });
+  paint();
+}
+
+async function paint() {
+  let data;
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    document.getElementById('dot').className = 'dot ' + (r.ok ? 'up' : 'down');
+    if (!r.ok) return;
+    data = await r.json();
+  } catch { document.getElementById('dot').className = 'dot down'; return; }
+  const apps = data.apps || [];
+  document.getElementById('count').textContent = apps.length ? apps.length + ' tracked' : '';
+  const buckets = { awaiting: [], review: [], running: [], finished: [] };
+  for (const a of apps) {
+    if (a.intervention || a.status === 'awaiting') buckets.awaiting.push(a);
+    else if (a.status === 'review') buckets.review.push(a);
+    else if (a.status === 'running') buckets.running.push(a);
+    else buckets.finished.push(a);
+  }
+  for (const [key, list] of Object.entries(buckets)) {
+    const host = document.getElementById(key);
+    host.replaceChildren(...(list.length ? list.map(card)
+      : [Object.assign(document.createElement('div'), { className: 'empty', textContent: 'Nothing here.' })]));
+  }
+}
+
+window.LINK = new URLSearchParams(location.search).get('k') || '';
+paint();
+setInterval(paint, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) paint(); });
+</script>
+</body>
+</html>

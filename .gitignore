@@ -1,6 +1,7 @@
 # Secrets - never commit any of these
 .env
 .env.*
+!.env.interv.example
 *.key
 *.pem
 *_token
@@ -9,6 +10,9 @@ openai*.txt
 
 # Real applicant data stays local. Commit the template only.
 answers/profile.json
+answers/profile.source.json
+answers/resumes/
+answers/*/profile.json
 
 # Python
 __pycache__/
@@ -18,6 +22,12 @@ venv/
 
 # Node (if a driver is added later)
 node_modules/
+
+# Intervention service data
+data/
+*.db
+*.db-wal
+*.db-shm
 
 # Run outputs
 out/
