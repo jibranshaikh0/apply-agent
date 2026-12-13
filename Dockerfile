@@ -14,6 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
+# service + test deps (pinned); the base image stays the "everything" image
+COPY requirements-interv.txt ./
+RUN pip install --no-cache-dir -r requirements-interv.txt
+
 COPY src/ src/
 COPY tests/ tests/
 COPY answers/profile.template.json answers/profile.template.json

@@ -95,19 +95,43 @@ jobs:
       - name: Build the viewable image (headful Chrome + noVNC)
         run: docker build -f docker/view.Dockerfile -t apply-agent-view .
 
-      - name: Remote screen comes up and the app can start
+      - name: Display stack is present and the CLI runs
         run: |
-          docker run -d --name view -p 6080:6080 apply-agent-view src/browser.py --help
-          for i in $(seq 1 40); do
-            curl -fsS http://127.0.0.1:6080/vnc.html >/tmp/novnc.html 2>/dev/null && break
-            sleep 0.5
+          docker run --rm apply-agent-view -c "
+          import shutil, sys
+          missing = [b for b in ('Xvfb', 'x11vnc', 'websockify', 'openbox') if not shutil.which(b)]
+          sys.exit('missing: %s' % missing if missing else 0)
+          "
+          docker run --rm apply-agent-view src/run.py --help >/dev/null
+
+      - name: Per-session display and noVNC come up
+        run: |
+          docker run -d --name view -p 6100:6100 -e INTERV_PORTS=6100-6100 apply-agent-view -c "
+          import sys, time, urllib.request
+          sys.path.insert(0, 'src')
+          from interv import display
+          s = display.start()
+          print('display', s.display, 'port', s.port, flush=True)
+          for _ in range(40):
+              try:
+                  print('novnc', urllib.request.urlopen(f'http://127.0.0.1:{s.port}/vnc.html').status, flush=True)
+                  break
+              except OSError:
+                  time.sleep(0.5)
+          else:
+              raise SystemExit('noVNC never answered')
+          s.stop(); print('stopped', flush=True)
+          "
+          for i in $(seq 1 60); do
+            docker logs view 2>&1 | grep -q novnc && break
+            sleep 1
           done
-          grep -qi novnc /tmp/novnc.html
           docker logs view 2>&1 | tee /tmp/view.log
-          grep -q "view: http://localhost:6080" /tmp/view.log
+          grep -q "novnc 200" /tmp/view.log
+          grep -q "stopped" /tmp/view.log
           docker rm -f view
 
-      - name: Fill pipeline does not need a display or a key
+      - name: Worker idles without a display or a key
         run: docker run --rm apply-agent-view src/run.py --help
 
   intervention-service:
@@ -129,6 +153,9 @@ jobs:
         run: |
           cp .env.interv.example .env
           sed -i 's/^INTERV_TOKEN=$/INTERV_TOKEN=ci-token/' .env
+          sed -i 's/^UNSTUCK_AGENT_KEY=$/UNSTUCK_AGENT_KEY=ci-key/' .env
+          sed -i 's/^DASH_HOST=$/DASH_HOST=dash.example.test/' .env
+          sed -i 's/^RELAY_HOST=$/RELAY_HOST=relay.example.test/' .env
           docker compose -f docker-compose.interv.yml --profile worker config > cfg.yml
           grep -q "binwiederhier/ntfy:v2.11.0" cfg.yml
           grep -q "6100-6129" cfg.yml

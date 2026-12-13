@@ -30,3 +30,10 @@
 - Xvfb startup race and stale X socket on a cold container.
 - Chromium sandbox failure in containers (`APPLY_AGENT_NO_SANDBOX`).
 - ssh argv quoting for notification titles.
+
+### CI (follow-up)
+- Base image installs the pinned service deps so `unittest discover` can import
+  the intervention tests.
+- Compose validation seeds the now-required relay/dashboard hostnames.
+- View job checks the display stack directly (per-session Xvfb + noVNC 200)
+  instead of the removed entrypoint banner.
