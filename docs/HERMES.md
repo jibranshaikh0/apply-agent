@@ -50,7 +50,14 @@ docker compose -f docker-compose.interv.yml exec -T \
 
 ## Scoring gate and the ATS record
 
-The ATS score is a filter, not a verdict. Rules the skill enforces:
+Tailoring is for coverage, not literalism. A JD term goes on the resume even
+when `facts.md` does not spell it out, as long as it is plausible from the stack
+already claimed - adjacent tooling and same-family frameworks unconditionally,
+same-discipline gaps at lower priority, a different discipline left out. ATS
+matches strings; interviews are where he defends them. Every JD term must be
+present before the score is reported.
+
+The score is a filter, not a verdict. Rules the skill enforces:
 
 - One missing keyword never auto-skips, and nothing skips at `total <= 4` - a
   single miss in a three-term JD is 33 points for nothing.
