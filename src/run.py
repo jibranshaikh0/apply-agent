@@ -72,7 +72,7 @@ class Run:
             self.service = None
             return None
         self.app_id = registered["app"]["id"]
-        if registered.get("duplicate"):
+        if registered.get("duplicate") and not self.args.refill:
             print(f"duplicate: already tracked as {self.app_id}", file=sys.stderr)
             return 4
         if self.opts.headful:
@@ -248,6 +248,60 @@ def run(args) -> int:
                 except Exception as e:  # noqa: BLE001 - second pass reports it
                     errors.append({"field_id": item["field_id"], "error": str(e)})
 
+            # Multi-step portals (iCIMS, Workday) hide the real form behind an
+            # advance button and re-arm a challenge on each step.
+            steps = 0
+            stalled = 0
+            for _ in range(args.steps):
+                nxt = None
+                for _try in range(6):
+                    nxt = browser._next_step(page)
+                    if nxt is not None:
+                        break
+                    page.wait_for_timeout(500)
+                if nxt is None:
+                    break
+                before = set(by_id)
+                try:
+                    nxt.click()
+                    page.wait_for_load_state("domcontentloaded", timeout=30000)
+                except Exception as e:  # noqa: BLE001
+                    errors.append({"field_id": None, "error": f"step {steps + 1}: {e}"})
+                    break
+                deadline = time.time() + opts.handoff_timeout
+                report = ensure_cleared(page, opts, job)
+                while not report.get("solved") and time.time() < deadline:
+                    page.wait_for_timeout(2000)
+                    report = ensure_cleared(page, opts, job)
+                for _try in range(10):
+                    page.wait_for_timeout(500)
+                    fields = browser.extract_fields(page)
+                    by_id = {f["id"]: f for f in fields}
+                    if set(by_id) != before:
+                        break
+                stalled = stalled + 1 if set(by_id) == before else 0
+                steps += 1 if set(by_id) != before else 0
+                step_plan = fill.build_fill_plan(fields, profile, use_model=not args.no_model)
+                for item in step_plan["fills"]:
+                    field = by_id.get(item["field_id"])
+                    if field is None:
+                        continue
+                    try:
+                        browser.apply_fill(page, field, item["value"])
+                        applied.append(item)
+                    except browser.guard.SubmitBlocked:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        errors.append({"field_id": item["field_id"], "error": str(e)})
+                result["coverage"] = step_plan["coverage"]
+                result["unmapped"] = step_plan["unmapped"]
+                result["missing_answers"] = step_plan["missing_answers"]
+                write(os.path.join(args.out, "fill-plan.json"), step_plan)
+                if stalled >= 3:
+                    errors.append({"field_id": None, "error": "wizard did not advance"})
+                    break
+            result["steps"] = steps
+
             # Filling re-arms the widget; clear it before re-reading.
             result["captcha"]["after_fill"] = ensure_cleared(page, opts, job)
 
@@ -314,6 +368,10 @@ def main() -> int:
     p.add_argument("--profile-source", default="answers/profile.source.json",
                    help="kit-style profile with address/resume variants")
     p.add_argument("--variant", help="which address/resume pair to use, e.g. potomac or princeton")
+    p.add_argument("--refill", action="store_true",
+                   help="fill again even when the service already tracks this posting")
+    p.add_argument("--steps", type=int, default=3,
+                   help="advance at most N wizard pages (0 = single page)")
     p.add_argument("--no-model", action="store_true", help="code mapping only, no OpenAI fallback")
     p.add_argument("--keep-open", type=float, default=0.0,
                    help="seconds to leave the window open for human review")
