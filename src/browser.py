@@ -318,6 +318,47 @@ def cmd_extract(args) -> int:
     return 0
 
 
+def _next_step(page):
+    """The wizard's advance control, or None. Never a submit (guard owns those)."""
+    texts = ("next", "continue", "save and continue", "save & continue", "begin",
+             "start application", "start", "apply now", "proceed")
+    # the form usually lives in an iframe (iCIMS ?in_iframe=1), so search every frame
+    for frame in page.frames:
+        try:
+            els = frame.query_selector_all("button, input[type=submit], input[type=button], a[role=button]")
+        except Exception:  # noqa: BLE001 - a frame can detach mid-walk
+            continue
+        for el in els:
+            try:
+                if not el.is_visible() or not el.is_enabled():
+                    continue
+                text = (el.inner_text() or el.get_attribute("value") or "").strip().lower()
+                if not text or text not in texts or guard.is_submit(text):
+                    continue
+                return el
+            except Exception:  # noqa: BLE001 - a detached node is just a skip
+                continue
+    return None
+
+
+def _fill_page(page, plan, fields) -> tuple[list, list]:
+    """Apply one page's plan. Returns (applied, errors)."""
+    applied, errors = [], []
+    for item in plan.get("fills", []):
+        field = fields.get(item["field_id"])
+        if field is None:
+            errors.append({"field_id": item["field_id"], "error": "field not on page"})
+            continue
+        try:
+            apply_fill(page, field, item["value"])
+            applied.append({k: item[k] for k in ("field_id", "label", "value", "source") if k in item})
+        except guard.SubmitBlocked:
+            raise
+        except Exception as e:  # leave it for the second pass / human
+            errors.append({"field_id": item["field_id"], "error": str(e)})
+    return applied, errors
+
+
 def cmd_fill(args) -> int:
     opts = options_from(args)
     if not opts.remote:
@@ -325,22 +366,60 @@ def cmd_fill(args) -> int:
     with open(args.plan) as f:
         plan = json.load(f)
     applied, errors = [], []
+    steps = 0
+    profile = fill.load_profile(args.profile) if getattr(args, "profile", None) else None
     with stealth.playwright() as pw:
         browser, page = open_page(pw, args.url, opts)
         pre = guard_page(page, opts)
         fields = {f["id"]: f for f in extract_fields(page)}
-        for item in plan["fills"]:
-            field = fields.get(item["field_id"])
-            if field is None:
-                errors.append({"field_id": item["field_id"], "error": "field not on page"})
-                continue
+        done, errs = _fill_page(page, plan, fields)
+        applied += done
+        errors += errs
+        # Multi-step portals (iCIMS, Workday) gate the real form behind an
+        # advance button. Volunteer only when a profile is given, so a
+        # single-page run behaves exactly as before.
+        stalled = 0
+        for _ in range(getattr(args, "steps", 0) or 0):
+            if profile is None:
+                break
+            nxt = None
+            for _try in range(6):  # a reload can briefly leave no button at all
+                nxt = _next_step(page)
+                if nxt is not None:
+                    break
+                page.wait_for_timeout(500)
+            if nxt is None:
+                break
+            before = set(fields)
             try:
-                apply_fill(page, field, item["value"])
-                applied.append({k: item[k] for k in ("field_id", "label", "value", "source") if k in item})
-            except guard.SubmitBlocked:
-                raise
-            except Exception as e:  # leave it for the second pass / human
-                errors.append({"field_id": item["field_id"], "error": str(e)})
+                nxt.click()
+                page.wait_for_load_state("domcontentloaded", timeout=30000)
+            except Exception as e:  # noqa: BLE001
+                errors.append({"field_id": None, "error": f"step {steps + 1}: {e}"})
+                break
+            # iCIMS arms a challenge on Next, and the step does not advance
+            # until it clears: solve it here rather than calling it a stall.
+            deadline = time.time() + opts.handoff_timeout
+            report = guard_page(page, opts)
+            while not report.get("solved") and time.time() < deadline:
+                page.wait_for_timeout(2000)
+                report = guard_page(page, opts)
+            # wait for the step to actually change, then refill it
+            for _try in range(10):
+                page.wait_for_timeout(500)
+                guard_page(page, opts)
+                fields = {f["id"]: f for f in extract_fields(page)}
+                if set(fields) != before:
+                    break
+            stalled = stalled + 1 if set(fields) == before else 0
+            steps += 1 if set(fields) != before else 0
+            step_plan = fill.build_fill_plan(list(fields.values()), profile, use_model=False)
+            done, errs = _fill_page(page, step_plan, fields)
+            applied += done
+            errors += errs
+            if stalled >= 3:  # same page, same fields: validation keeps bouncing
+                errors.append({"field_id": None, "error": "wizard did not advance"})
+                break
         # Filling usually re-arms the human-verification widget, and it can
         # cover the fields underneath, so clear it before the second pass.
         post = guard_page(page, opts)
@@ -360,15 +439,15 @@ def cmd_fill(args) -> int:
         mismatches = fill.verify_filled(now, checked)
         browser.close()
     review = {"url": args.url, "fills_applied": applied, "errors": errors,
-              "coverage": plan.get("coverage"),
+              "steps": steps, "coverage": plan.get("coverage"),
               "mismatches": mismatches, "unmapped": plan.get("unmapped", []),
               "missing_answers": plan.get("missing_answers", []),
               "captcha": {"before_fill": pre, "after_fill": post},
               "stop_before_submit": True}
     with open(args.out, "w") as f:
         json.dump(review, f, indent=2)
-    print(f"filled {len(applied)}, {len(errors)} errors, {len(mismatches)} mismatches; "
-          f"NOT submitted - review {args.out}", file=sys.stderr)
+    print(f"filled {len(applied)} over {steps + 1} page(s), {len(errors)} errors, "
+          f"{len(mismatches)} mismatches; NOT submitted - review {args.out}", file=sys.stderr)
     if not post.get("solved", True) or post.get("needs_human"):
         print("human verification is still open - the form is filled but unverified", file=sys.stderr)
         return 1
@@ -418,6 +497,9 @@ def main() -> int:
     f.add_argument("url")
     f.add_argument("--plan", required=True)
     f.add_argument("--out", required=True)
+    f.add_argument("--profile", help="profile JSON: enables multi-step forms")
+    f.add_argument("--steps", type=int, default=0,
+                   help="advance at most N wizard pages after the first (needs --profile)")
     f.set_defaults(func=cmd_fill)
     for parser in (e, s, f):
         add_browser_flags(parser)

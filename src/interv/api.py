@@ -220,8 +220,9 @@ def render_viewer(request: Request, session: dict, item: dict | None) -> str:
     """Full-bleed noVNC frame pointing straight at the worker's websockify port."""
     host = request.headers.get("x-forwarded-host") or request.url.hostname
     ws_port = session["vnc_port"]
-    scheme = "https" if request.headers.get("x-forwarded-proto") == "https" else "http"
-    url = (f"{scheme}://{host}:{ws_port}/vnc.html?autoconnect=1&resize=scale&reconnect=1"
+    # websockify serves plain HTTP on its own port and Caddy only terminates TLS
+    # on 443, so the frame must be http even behind an https dashboard.
+    url = (f"http://{host}:{ws_port}/vnc.html?autoconnect=1&resize=scale&reconnect=1"
            f"&reconnect_delay=2000&password={session['vnc_password']}&view_only=0")
     return VIEWER_HTML.replace("{url}", url).replace("{app_id}", session["app_id"]) \
         .replace("{item_id}", (item or {}).get("id", ""))
