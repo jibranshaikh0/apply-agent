@@ -4,6 +4,17 @@ This is the section appended to `~/.hermes/skills/job-apply/SKILL.md` on the hos
 so the agent already knows the command, the variant rule and the review flow.
 Docs only; the live copy is in the skill.
 
+## Model routing (cost first)
+
+- Default, main session, scraping, form filling: `gpt-6-luna`.
+- Essay and free-text drafts only: `gpt-6.2-astra`.
+- Escalation for verification and eligibility edge cases: `gpt-6.2-sol`.
+- ATS tailoring, and only that: uncensored Venice.
+
+A bare posting URL is an apply order. The agent fetches the JD, runs the ATS
+optimizer, records the score, fills, verifies, and stops before submit. It asks
+only for a missing essay answer, an ambiguous variant, or a login wall.
+
 ## Live fills: the apply-agent worker (replaces manual Playwright driving)
 
 The repo at `~/apply-agent` is now the fill engine, running as a service on this
