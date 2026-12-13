@@ -156,7 +156,7 @@ jobs:
           sed -i 's/^UNSTUCK_AGENT_KEY=$/UNSTUCK_AGENT_KEY=ci-key/' .env
           sed -i 's/^DASH_HOST=$/DASH_HOST=dash.example.test/' .env
           sed -i 's/^RELAY_HOST=$/RELAY_HOST=relay.example.test/' .env
-          docker compose -f docker-compose.interv.yml --profile worker config > cfg.yml
+          docker compose -f docker-compose.interv.yml --profile worker --profile ntfy config > cfg.yml
           grep -q "binwiederhier/ntfy:v2.11.0" cfg.yml
           grep -q "6100-6129" cfg.yml
           ! grep -q "latest" cfg.yml
