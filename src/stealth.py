@@ -38,6 +38,9 @@ LAUNCH_ARGS += [
 
 # Runs before any page script. Keep it in sync with the module docstring: this
 # is the stealth layer, so every probe below must match a real Chrome.
+USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36")
+
 INIT_JS = """(() => {
   const define = (obj, prop, value) =>
     Object.defineProperty(obj, prop, {get: () => value, configurable: true});
@@ -123,6 +126,12 @@ def launch(chromium, *, headful: bool = False, profile_dir: str | None = None,
     persistent profile.
     """
     opts: dict = {"headless": not headful, "args": list(LAUNCH_ARGS)}
+
+    # Headless Chrome advertises "HeadlessChrome" in the UA and a WAF will 403
+    # it on sight (State Farm does). Speak as the Chrome that INIT_JS claims.
+    # A launch flag applies to every page; launch() ignores a user_agent kwarg.
+    if not headful:
+        opts["args"].append(f"--user-agent={USER_AGENT}")
 
     # Branded Chrome has the proprietary codecs (reCAPTCHA audio is mp3) and a
     # less headless-looking fingerprint; it is absent on Linux arm64, so a
