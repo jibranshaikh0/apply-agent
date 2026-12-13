@@ -67,7 +67,7 @@ def _post(url: str, body: dict, key: str) -> dict:
     if key:  # local servers usually need none
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    with urllib.request.urlopen(req, timeout=180) as resp:
         return json.load(resp)
 
 
@@ -97,6 +97,8 @@ def ask(image_png: bytes, instruction: str) -> list[tuple[float, float]]:
                 {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]}],
             "response_format": {"type": "json_object"},
+            # CPU boxes are slow; a capped greedy answer is all the parser needs
+            "max_tokens": 200, "temperature": 0,
         }, key)
         text = data["choices"][0]["message"]["content"]
     return parse_points(text)
