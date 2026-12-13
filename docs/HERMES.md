@@ -36,3 +36,30 @@ docker compose -f docker-compose.interv.yml exec -T \
   invent values, and never submit.
 - Dashboard for status: `https://34-186-69-106.sslip.io` (token in
   `~/apply-agent/.env` signs the link).
+
+## Scoring gate and the ATS record
+
+The ATS score is a filter, not a verdict. Rules the skill enforces:
+
+- One missing keyword never auto-skips, and nothing skips at `total <= 4` - a
+  single miss in a three-term JD is 33 points for nothing.
+- A JD-stated alternative (`Kotlin or Java`, `GCP or AWS`) is satisfied by the
+  option already on the resume. Fill, log `ATS 67% (Kotlin~Java, JD allows
+  either)`, and move on.
+- 75-84 fills and flags; only essays, waivers and AI attestations hold a form.
+- Under 85 with real misses gets exactly one more uncensored pass on those
+  terms, never a third.
+- No permission stops: decide, fill, report the score with the review.
+
+Every scored application is recorded before the gate, never after:
+
+```bash
+python3 ~/jobs/bin/note_ats.py --company "<Company>" --role "<Role>" --ats <n> \
+  --note "<reason>"
+```
+
+It appends `ATS match: X%` to that row's Notes/Link (col H) in the Applications
+tab and dedupes. Exit 1 means no row yet, so create it first. The tracker site
+renders Notes, so the score is visible there; `job-tracker-site/sync.sh` republishes
+from the Sheet hourly.
+
