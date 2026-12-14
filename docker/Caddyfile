@@ -6,7 +6,99 @@
 	reverse_proxy relay:8787
 }
 
+# The per-session noVNC bridges are plain HTTP on the host. Path-proxy them
+# through 443 so the viewer frame is not blocked as mixed content.
 {$DASH_HOST} {
 	encode zstd gzip
+	handle_path /vnc/6100/* {
+		reverse_proxy host.docker.internal:6100
+	}
+	handle_path /vnc/6101/* {
+		reverse_proxy host.docker.internal:6101
+	}
+	handle_path /vnc/6102/* {
+		reverse_proxy host.docker.internal:6102
+	}
+	handle_path /vnc/6103/* {
+		reverse_proxy host.docker.internal:6103
+	}
+	handle_path /vnc/6104/* {
+		reverse_proxy host.docker.internal:6104
+	}
+	handle_path /vnc/6105/* {
+		reverse_proxy host.docker.internal:6105
+	}
+	handle_path /vnc/6106/* {
+		reverse_proxy host.docker.internal:6106
+	}
+	handle_path /vnc/6107/* {
+		reverse_proxy host.docker.internal:6107
+	}
+	handle_path /vnc/6108/* {
+		reverse_proxy host.docker.internal:6108
+	}
+	handle_path /vnc/6109/* {
+		reverse_proxy host.docker.internal:6109
+	}
+	handle_path /vnc/6110/* {
+		reverse_proxy host.docker.internal:6110
+	}
+	handle_path /vnc/6111/* {
+		reverse_proxy host.docker.internal:6111
+	}
+	handle_path /vnc/6112/* {
+		reverse_proxy host.docker.internal:6112
+	}
+	handle_path /vnc/6113/* {
+		reverse_proxy host.docker.internal:6113
+	}
+	handle_path /vnc/6114/* {
+		reverse_proxy host.docker.internal:6114
+	}
+	handle_path /vnc/6115/* {
+		reverse_proxy host.docker.internal:6115
+	}
+	handle_path /vnc/6116/* {
+		reverse_proxy host.docker.internal:6116
+	}
+	handle_path /vnc/6117/* {
+		reverse_proxy host.docker.internal:6117
+	}
+	handle_path /vnc/6118/* {
+		reverse_proxy host.docker.internal:6118
+	}
+	handle_path /vnc/6119/* {
+		reverse_proxy host.docker.internal:6119
+	}
+	handle_path /vnc/6120/* {
+		reverse_proxy host.docker.internal:6120
+	}
+	handle_path /vnc/6121/* {
+		reverse_proxy host.docker.internal:6121
+	}
+	handle_path /vnc/6122/* {
+		reverse_proxy host.docker.internal:6122
+	}
+	handle_path /vnc/6123/* {
+		reverse_proxy host.docker.internal:6123
+	}
+	handle_path /vnc/6124/* {
+		reverse_proxy host.docker.internal:6124
+	}
+	handle_path /vnc/6125/* {
+		reverse_proxy host.docker.internal:6125
+	}
+	handle_path /vnc/6126/* {
+		reverse_proxy host.docker.internal:6126
+	}
+	handle_path /vnc/6127/* {
+		reverse_proxy host.docker.internal:6127
+	}
+	handle_path /vnc/6128/* {
+		reverse_proxy host.docker.internal:6128
+	}
+	handle_path /vnc/6129/* {
+		reverse_proxy host.docker.internal:6129
+	}
 	reverse_proxy interv:8080
 }

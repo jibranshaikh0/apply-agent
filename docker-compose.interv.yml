@@ -90,6 +90,9 @@ services:
     ports:
       - "80:80"
       - "443:443"
+    extra_hosts:
+      # the noVNC bridges live on the host, not in the compose network
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

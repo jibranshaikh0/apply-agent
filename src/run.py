@@ -368,6 +368,8 @@ def main() -> int:
     p.add_argument("--profile-source", default="answers/profile.source.json",
                    help="kit-style profile with address/resume variants")
     p.add_argument("--variant", help="which address/resume pair to use, e.g. potomac or princeton")
+    p.add_argument("--captcha-timeout", type=float, default=240.0,
+                   help="seconds per automated captcha rung (CPU vision is slow)")
     p.add_argument("--refill", action="store_true",
                    help="fill again even when the service already tracks this posting")
     p.add_argument("--steps", type=int, default=3,
