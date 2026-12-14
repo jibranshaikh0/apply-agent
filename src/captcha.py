@@ -442,7 +442,8 @@ def solve_hcaptcha(cdp: str, timeout: float = 120.0) -> dict:
 
 
 def resolve(page, *, mode: str = "auto", timeout: float = 30.0,
-            shot_path: str | None = None, human_timeout: float = 300.0) -> dict:
+            shot_path: str | None = None, human_timeout: float = 300.0,
+            cdp: str | None = None) -> dict:
     """Run the ladder for whatever the page is showing.
 
     mode: "auto" (rungs 1-3, then hand off), "human" (rung 1, then straight to
