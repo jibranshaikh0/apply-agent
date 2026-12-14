@@ -56,8 +56,9 @@ class Run:
         self.session = None
         self.session_id = None
         self.item_id = None  # the open request, while one exists
-        # A takeover engine needs a CDP endpoint on the page it will hand over.
-        if unstuck.available() and not opts.cdp:
+        # A CDP endpoint is needed for takeover handoff and for the CDP-only
+        # captcha solver, so it is always open (localhost, random port).
+        if not opts.cdp:
             opts.cdp_port = _free_port()
 
     def start(self) -> int | None:
@@ -368,8 +369,6 @@ def main() -> int:
     p.add_argument("--profile-source", default="answers/profile.source.json",
                    help="kit-style profile with address/resume variants")
     p.add_argument("--variant", help="which address/resume pair to use, e.g. potomac or princeton")
-    p.add_argument("--captcha-timeout", type=float, default=240.0,
-                   help="seconds per automated captcha rung (CPU vision is slow)")
     p.add_argument("--refill", action="store_true",
                    help="fill again even when the service already tracks this posting")
     p.add_argument("--steps", type=int, default=3,
@@ -383,6 +382,7 @@ def main() -> int:
     p.add_argument("--job-title", help="job title for the dashboard and notification")
     p.add_argument("--portal", help="application portal, e.g. Greenhouse/Workday")
     browser.add_browser_flags(p)
+    p.set_defaults(captcha_timeout=240.0)  # CPU vision is slow; give each rung room
     args = p.parse_args()
     try:
         return run(args)

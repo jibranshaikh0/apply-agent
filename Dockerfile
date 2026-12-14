@@ -17,6 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
 # service + test deps (pinned); the base image stays the "everything" image
 COPY requirements-interv.txt ./
 RUN pip install --no-cache-dir -r requirements-interv.txt
+# FOSS hCaptcha solver (MLLM-backed). Optional at runtime: the ladder skips the
+# rung when GEMINI_API_KEY is unset, so a missing wheel never breaks a run.
+RUN pip install --no-cache-dir hcaptcha-challenger
 
 COPY src/ src/
 COPY tests/ tests/

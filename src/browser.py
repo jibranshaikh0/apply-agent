@@ -102,6 +102,8 @@ def open_page(pw, url: str, opts=None):
     opts = opts or Options()
     if not opts.remote:
         check_local(url)
+    if opts.cdp_port:
+        opts.cdp_endpoint = f"http://127.0.0.1:{opts.cdp_port}"
     if opts.cdp_port and not opts.cdp:
         proc, endpoint = stealth.detach(pw.chromium, port=opts.cdp_port, headful=opts.headful,
                                         profile_dir=opts.profile_dir, executable=opts.executable)
@@ -110,6 +112,7 @@ def open_page(pw, url: str, opts=None):
         context = browser.contexts[0] if browser.contexts else browser.new_context()
         page = context.pages[0] if context.pages else context.new_page()
     elif opts.cdp:
+        opts.cdp_endpoint = opts.cdp
         browser = pw.chromium.connect_over_cdp(opts.cdp)
         context = browser.contexts[0] if browser.contexts else browser.new_context()
         page = context.new_page()
@@ -149,7 +152,8 @@ def guard_page(page, opts) -> dict:
     if not opts.remote:
         return {"mode": opts.handoff, "kinds": [], "solved": True}
     report = captcha.resolve(page, mode=opts.handoff, timeout=opts.captcha_timeout,
-                             shot_path=opts.screenshot(), human_timeout=opts.handoff_timeout)
+                             shot_path=opts.screenshot(), human_timeout=opts.handoff_timeout,
+                             cdp=opts.cdp_endpoint)
     page.wait_for_timeout(500)
     return report
 
@@ -162,6 +166,7 @@ class Options:
         self.headful = False
         self.cdp = None
         self.cdp_port = None  # set when a takeover engine needs a CDP endpoint
+        self.cdp_endpoint = None  # http://127.0.0.1:<port>, for CDP-only solvers
         self.detached_proc = None
         self.profile_dir = None
         self.executable = None

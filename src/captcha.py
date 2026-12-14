@@ -33,6 +33,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vision  # noqa: E402
 
+# Set to any non-empty value to allow the MLLM-backed solver rung.
+HCAPTCHA_KEY = "GEMINI_API_KEY"
+
 # Widget family -> iframe src fragments, inline container selectors, token
 # inputs, and the label the report uses.
 WIDGETS = {
@@ -397,6 +400,47 @@ def view_url() -> str | None:
     return f"{base}/vnc.html?autoconnect=1&resize=scale" if base else None
 
 
+def solve_hcaptcha(cdp: str, timeout: float = 120.0) -> dict:
+    """Rung: hcaptcha-challenger (FOSS, MLLM-backed) over a CDP endpoint.
+
+    It drives the page itself through Playwright, so it needs its own async
+    connection: our stack is sync Playwright against the same browser. The
+    browser is left open (closing a CDP connection would close it).
+    """
+    if not cdp or not os.environ.get(HCAPTCHA_KEY):
+        return {"ok": False, "why": "no cdp endpoint or no model key"}
+    try:
+        import asyncio
+        from hcaptcha_challenger.agent import AgentV, AgentConfig
+        from playwright.async_api import async_playwright
+    except Exception as e:  # noqa: BLE001 - optional dependency
+        return {"ok": False, "why": f"solver unavailable: {e}"}
+
+    async def run() -> dict:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.connect_over_cdp(cdp)
+            page = None
+            for ctx in browser.contexts:
+                for pg in ctx.pages:
+                    if any(s in f.url for f in pg.frames for s in ("hcaptcha.com/captcha",)):
+                        page = pg
+                        break
+                if page:
+                    break
+            if page is None:
+                return {"ok": False, "why": "no challenge frame"}
+            agent = AgentV(page=page, agent_config=AgentConfig())
+            await agent.robotic_arm.click_checkbox()
+            await agent.wait_for_challenge()
+            await page.wait_for_timeout(3000)
+            return {"ok": True, "answered": len(agent.cr_list)}
+
+    try:
+        return asyncio.run(asyncio.wait_for(run(), timeout))
+    except Exception as e:  # noqa: BLE001 - a solver crash is one lost rung
+        return {"ok": False, "why": str(e)[:160]}
+
+
 def resolve(page, *, mode: str = "auto", timeout: float = 30.0,
             shot_path: str | None = None, human_timeout: float = 300.0) -> dict:
     """Run the ladder for whatever the page is showing.
@@ -421,6 +465,11 @@ def resolve(page, *, mode: str = "auto", timeout: float = 30.0,
         steps.append({"kind": kind, "clicked": clicked})
         if _wait_solved(page, timeout):
             return {"mode": mode, "kinds": kinds, "solved": True, "how": "checkbox", "steps": steps}
+        if kind == "hcaptcha" and cdp:
+            solver = solve_hcaptcha(cdp)
+            steps.append({"kind": kind, "solver": solver})
+            if solver["ok"] and _wait_solved(page, max(timeout, 30)):
+                return {"mode": mode, "kinds": kinds, "solved": True, "how": "hcaptcha-challenger", "steps": steps}
         if kind in GRIDS:
             grid = solve_grid(page, kind)
             steps.append({"kind": kind, "grid": grid})
