@@ -160,6 +160,8 @@ services:
       # grid CAPTCHA vision: the compose ollama, or any other server you point at
       VISION_BASE_URL: ${VISION_BASE_URL:-http://vision:11434/v1}
       VISION_MODEL: ${VISION_MODEL:-qwen2.5vl:3b}
+      # set when VISION_BASE_URL is a hosted OpenAI-compatible endpoint
+      VISION_API_KEY: ${VISION_API_KEY:-}
       UNSTUCK_RELAY_URL: ${UNSTUCK_RELAY_URL:-}
       UNSTUCK_AGENT_KEY: ${UNSTUCK_AGENT_KEY:-}
     ports:
